@@ -47,6 +47,11 @@ test('addToInventory adds to the count, sets extra fields and refreshes updated_
   assert.notEqual(updated.updated_at, '2020-01-01 00:00:00');
 });
 
+test('addToInventory keeps part of a pack without float noise', () => {
+  const item = makeInventory(t.data, { quantity: 0.1 });
+  assert.equal(t.data.addToInventory(item.id, 0.2).quantity, 0.3);
+});
+
 test('updateInventory changes only the given fields', () => {
   const item = makeInventory(t.data, { name: 'Gear', quantity: 1 });
   const updated = t.data.updateInventory(item.id, { min_quantity: 4 });

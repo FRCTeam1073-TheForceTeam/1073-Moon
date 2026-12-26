@@ -243,6 +243,9 @@ select.status.arrived { color: var(--arrived); border-color: color-mix(in srgb, 
 .qty-ctl { display: inline-flex; align-items: center; gap: 4px; }
 .qty-ctl .n { min-width: 30px; text-align: center; font-weight: 500; font-variant-numeric: tabular-nums; }
 .qty-ctl .n.zero { color: var(--danger); }
+.qty-ctl button.qty-n { background: none; border: 1px solid transparent; border-radius: 6px; padding: 2px 4px; color: inherit; font: inherit; font-weight: 500; cursor: text; }
+.qty-ctl button.qty-n:hover, .qty-ctl button.qty-n:focus-visible { border-color: var(--border); }
+.qty-ctl .qty-edit { width: 64px; padding: 3px 6px; text-align: center; font-variant-numeric: tabular-nums; }
 
 .empty { text-align: center; padding: 56px 20px; color: var(--muted); border: 1px dashed var(--border); border-radius: var(--radius); }
 
@@ -259,12 +262,21 @@ select.status.arrived { color: var(--arrived); border-color: color-mix(in srgb, 
 .card h3 { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 500; }
 .card ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; max-height: 160px; overflow: auto; }
 .card .row { display: flex; gap: 8px; flex-wrap: wrap; }
-/* Carts: mentors tick the parts going into this order; unticked ones are left for later. */
+/* Carts: tick the parts going into this order; unticked ones are left for later. */
+.cart-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.cart-top .note { margin: 0; max-width: 760px; }
+.cart-top .btn { flex: none; }
+.cart-by { font-size: 12px; }
+.links-part { display: grid; gap: 4px; min-width: 260px; }
+.links-problem { color: var(--warn); font-size: 12.5px; }
+.links-table .price-input { width: 90px; }
+.links-table a.part-sub { overflow-wrap: anywhere; }
+@media (max-width: 640px) { .cart-top { flex-direction: column; } }
 .card .cart-bulk { display: flex; gap: 6px; margin-left: auto; align-items: center; }
 .card ul.cart-lines { list-style: none; padding-left: 0; display: grid; gap: 2px; }
 .cart-lines label { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; padding: 2px 0; }
 .cart-lines input[type=checkbox] { margin: 2px 0 0; flex: none; accent-color: var(--accent); }
-.cart-lines li.left-out label { opacity: .5; text-decoration: line-through; }
+.cart-lines li.left-out .cart-line-name { text-decoration: line-through; }
 .cart-lines li.muted { padding-left: 21px; }
 .card .total { font-size: 22px; font-weight: 300; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .note { color: var(--muted); font-size: 12.5px; line-height: 1.55; }

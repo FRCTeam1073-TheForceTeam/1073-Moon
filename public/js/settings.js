@@ -326,7 +326,7 @@ function vendorsCard() {
       await attempt(() => api('DELETE', `/api/vendors/${v.id}`));
       refresh();
     } }, 'Remove') : null));
-  const name = h('input', { type: 'text', placeholder: 'Vendor name (e.g. Misumi, Amazon, local metal shop)', ...NEW_SHORTCUT });
+  const name = h('input', { type: 'text', placeholder: 'Vendor name (e.g. Misumi, local metal shop)', ...NEW_SHORTCUT });
   const site = h('input', { type: 'url', placeholder: 'Website (optional)' });
   const add = async () => {
     if (!name.value.trim()) return name.focus();

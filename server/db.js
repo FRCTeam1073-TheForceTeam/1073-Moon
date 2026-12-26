@@ -104,6 +104,7 @@ addColumn('orders', 'rejection_reason', 'TEXT');
 addColumn('orders', 'order_number', 'TEXT');
 addColumn('orders', 'tracking_number', 'TEXT');
 addColumn('orders', 'carrier', 'TEXT');
+addColumn('orders', 'cart_skipped_by', 'TEXT'); // who left this part out of the next cart; NULL = it's going in
 
 // Custom (made in-house) parts and the board columns they move through.
 db.exec(`
@@ -139,7 +140,7 @@ db.exec(`
   );
 `);
 
-// Vendors that aren't built-in suppliers (local shops, Amazon, Misumi…). Orders store the vendor's name.
+// Vendors that aren't built-in suppliers (local shops, Misumi…). Orders store the vendor's name.
 db.exec(`
   CREATE TABLE IF NOT EXISTS vendors (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -147,6 +148,20 @@ db.exec(`
     website TEXT,
     color TEXT NOT NULL DEFAULT '#64748b'
   );
+`);
+
+addColumn('orders', 'supplier', 'TEXT');
+// Amazon used to be a vendor people typed in; it's a built-in supplier now, so older parts move over to it.
+db.exec(`
+  UPDATE orders SET supplier = 'amazon' WHERE supplier != 'amazon' AND lower(trim(supplier)) IN ('amazon', 'amazon.com');
+  UPDATE inventory SET supplier = 'amazon' WHERE supplier != 'amazon' AND lower(trim(supplier)) IN ('amazon', 'amazon.com');
+  DELETE FROM vendors WHERE lower(trim(name)) IN ('amazon', 'amazon.com');
+`);
+// Same for Online Metals.
+db.exec(`
+  UPDATE orders SET supplier = 'onlinemetals' WHERE supplier != 'onlinemetals' AND lower(replace(trim(supplier), ' ', '')) IN ('onlinemetals', 'onlinemetals.com');
+  UPDATE inventory SET supplier = 'onlinemetals' WHERE supplier != 'onlinemetals' AND lower(replace(trim(supplier), ' ', '')) IN ('onlinemetals', 'onlinemetals.com');
+  DELETE FROM vendors WHERE lower(replace(trim(name), ' ', '')) IN ('onlinemetals', 'onlinemetals.com');
 `);
 
 if (db.prepare('SELECT COUNT(*) AS n FROM board_columns').get().n === 0) {

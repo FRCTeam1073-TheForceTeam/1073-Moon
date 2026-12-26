@@ -8,6 +8,8 @@
 // REV runs on BigCommerce, which has no public JSON API, so we read its HTML.
 // Swyft is a custom storefront; its product data is embedded in the page.
 // McMaster-Carr can't be searched; parts are entered by hand and the cart is filled by pasting.
+// Amazon doesn't allow its pages to be read automatically. A pasted link gives the product's id (ASIN) and usually a
+// name; the price is typed in. Amazon's "add to cart" link takes a list of ASINs and quantities.
 
 export const SUPPLIERS = [
   // WCP lists many parts (gears by tooth count, spacers by length...) as checkboxes on one page through the
@@ -24,11 +26,16 @@ export const SUPPLIERS = [
   { key: 'vbeltguys', name: 'VBeltGuys', domain: 'www.vbeltguys.com', platform: 'shopify', color: '#84cc16', catalogIndex: false }, // ~10,000 products: too many to index
   { key: 'bbman', name: 'B&B Manufacturing', domain: 'www.bbman.com', platform: 'bigcommerce', color: '#64748b', searchHint: 'search by part number, e.g. 300-5M-15', skuPattern: /^\d+-\d+(M|MX|GT)-?\d+/i }, // belts/pulleys: 300-5M-15, 18-5M15-6FA3
   { key: 'mcmaster', name: 'McMaster-Carr', domain: 'www.mcmaster.com', platform: 'mcmaster', color: '#a3a3a3', skuPattern: /^\d{4,5}[A-Z]\d{1,4}$/i },
+  // aliases: other hosts whose links are Amazon.com products (the app's Share button gives a.co links).
+  { key: 'amazon', name: 'Amazon', domain: 'www.amazon.com', platform: 'amazon', color: '#ff9900', skuPattern: /^B0[A-Z0-9]{8}$/i,
+    aliases: ['smile.amazon.com', 'm.amazon.com', 'a.co', 'amzn.to', 'amzn.com'] },
+  // Every page sits behind a bot check, so like Amazon the app only reads the link: /en/buy/<category>/<name>/pid/<part #>.
+  { key: 'onlinemetals', name: 'Online Metals', domain: 'www.onlinemetals.com', platform: 'onlinemetals', color: '#6366f1' },
 ];
 
 // How each platform's "Generate cart" works, for the UI.
-export const CART_MODES = { shopify: 'permalink', bigcommerce: 'sequential', swyft: 'links', mcmaster: 'paste' };
-export const SEARCHABLE = (s) => s.platform !== 'mcmaster';
+export const CART_MODES = { shopify: 'permalink', bigcommerce: 'sequential', swyft: 'links', mcmaster: 'paste', amazon: 'addlink', onlinemetals: 'links' };
+export const SEARCHABLE = (s) => !['mcmaster', 'amazon', 'onlinemetals'].includes(s.platform);
 
 const byKey = Object.fromEntries(SUPPLIERS.map((s) => [s.key, s]));
 
@@ -37,7 +44,7 @@ export function getSupplier(key) {
 }
 
 export function publicSuppliers() {
-  return SUPPLIERS.map(({ skuPattern, ...s }) => ({ ...s, cartMode: CART_MODES[s.platform], searchable: SEARCHABLE(s) }));
+  return SUPPLIERS.map(({ skuPattern, aliases, ...s }) => ({ ...s, cartMode: CART_MODES[s.platform], searchable: SEARCHABLE(s) }));
 }
 
 export function supplierForUrl(url) {
@@ -47,7 +54,7 @@ export function supplierForUrl(url) {
   } catch {
     return undefined;
   }
-  return SUPPLIERS.find((s) => s.domain.replace(/^www\./, '') === host);
+  return SUPPLIERS.find((s) => s.domain.replace(/^www\./, '') === host || s.aliases?.includes(host));
 }
 
 export function supplierForSku(sku) {
@@ -672,6 +679,127 @@ async function mcmasterProduct(s, handle) {
 }
 
 // ---------------------------------------------------------------------------
+// Amazon: the product id (ASIN) is in the link, usually after /dp/ or /gp/product/.
+
+export function amazonAsin(link) {
+  let u;
+  try {
+    u = new URL(link);
+  } catch {
+    return null;
+  }
+  if (supplierForUrl(link)?.platform !== 'amazon') return null;
+  const m = u.pathname.match(/\/(?:dp|gp\/product|gp\/aw\/d|gp\/offer-listing|exec\/obidos\/asin|o\/asin)\/([a-z0-9]{10})(?:\/|$)/i)
+    || u.pathname.match(/^\/(B0[a-z0-9]{8})\/?$/i); // amzn.com/B0...
+  return m ? m[1].toUpperCase() : null;
+}
+
+// Links often carry the product's name before /dp/: "/Digital-Caliper-Stainless-Steel/dp/B0..." Empty when they don't.
+export function amazonLinkName(link) {
+  const slug = new URL(link).pathname.match(/^\/([^/]+)\/dp\//i)?.[1];
+  if (!slug || slug === '-') return '';
+  try {
+    return decodeURIComponent(slug).replace(/-+/g, ' ').trim();
+  } catch {
+    return slug.replace(/-+/g, ' ').trim();
+  }
+}
+
+// Shared links (a.co/d/..., amzn.to/...) only redirect to the product. Follow the redirects without opening the
+// product page, and never leave Amazon's own hosts.
+export async function expandAmazonLink(link) {
+  let url = link;
+  for (let hop = 0; hop < 5; hop++) {
+    if (amazonAsin(url)) return url;
+    if (!['a.co', 'amzn.to', 'amzn.com'].includes(new URL(url).hostname.replace(/^www\./, ''))) break;
+    let next;
+    try {
+      const res = await fetch(url, { headers: { 'User-Agent': UA }, redirect: 'manual', signal: AbortSignal.timeout(8000) });
+      next = res.headers.get('location');
+    } catch {
+      break;
+    }
+    if (!next) break;
+    next = new URL(next, url);
+    next.protocol = 'https:';
+    if (supplierForUrl(next.href)?.platform !== 'amazon') break;
+    url = next.href;
+  }
+  throw Object.assign(new Error("That Amazon link doesn't lead to one product. Open the product on Amazon and copy the full address."), { status: 400 });
+}
+
+// `handle` is a product link or a bare ASIN.
+async function amazonProduct(s, handle) {
+  const isLink = /^https?:/i.test(handle);
+  const link = isLink ? await expandAmazonLink(handle) : null;
+  const asin = isLink ? amazonAsin(link) : String(handle).trim().toUpperCase();
+  const name = isLink ? amazonLinkName(link) : '';
+  return {
+    supplier: s.key,
+    handle: asin,
+    productId: asin,
+    title: name,
+    description: '',
+    url: `https://${s.domain}/dp/${asin}`,
+    image: null,
+    needsName: true,
+    variants: [{ id: asin, title: null, name, sku: asin, priceCents: null, available: true, image: null }],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Online Metals: the part number and a readable name are in the link, e.g.
+// /en/buy/aluminum/0-25-x-1-5-aluminum-rectangle-bar-6061-t6511-extruded/pid/6847 (Part # 6847).
+
+export function onlineMetalsPart(link) {
+  let u;
+  try {
+    u = new URL(link);
+  } catch {
+    return null;
+  }
+  if (supplierForUrl(link)?.platform !== 'onlinemetals') return null;
+  const m = u.pathname.match(/\/buy\/(?:[^/]+\/)*([^/]+)\/pid\/([a-z0-9-]+)\/?$/i);
+  return m ? { slug: m[1], pid: m[2] } : null;
+}
+
+// "0-25-x-1-5-aluminum-rectangle-bar-6061-t6511-extruded" -> "0.25 x 1.5 Aluminum Rectangle Bar 6061 T6511 Extruded".
+// Two numbers in a row are a decimal (0-25 is 0.25); the length you buy is picked on their site, so it isn't here.
+export function onlineMetalsName(slug) {
+  const out = [];
+  for (const w of String(slug || '').toLowerCase().split('-').filter(Boolean)) {
+    const prev = out[out.length - 1];
+    if (/^\d+$/.test(w) && prev && /^\d+$/.test(prev)) out[out.length - 1] = `${prev}.${w}`;
+    else if (/^[a-z]\d/.test(w) || /^\d+[a-z]+\d/.test(w)) out.push(w.toUpperCase()); // tempers and alloys: T6511, H32
+    else if (/^[a-z]/.test(w) && w !== 'x') out.push(w[0].toUpperCase() + w.slice(1));
+    else out.push(w);
+  }
+  return out.join(' ');
+}
+
+// `handle` is a product link or a bare part number.
+async function onlineMetalsProduct(s, handle) {
+  const part = /^https?:/i.test(handle) ? onlineMetalsPart(handle) : null;
+  if (/^https?:/i.test(handle) && !part) {
+    throw Object.assign(new Error("That Online Metals link isn't a product page. Open the product and copy its address."), { status: 400 });
+  }
+  const pid = part ? part.pid : String(handle).trim();
+  const name = part ? onlineMetalsName(part.slug) : '';
+  return {
+    supplier: s.key,
+    handle: pid,
+    productId: pid,
+    title: name,
+    description: '',
+    // The category in the link doesn't matter to their site's routing as far as we know, so keep the link as pasted.
+    url: part ? `https://${s.domain}${new URL(handle).pathname}` : null,
+    image: null,
+    needsName: true,
+    variants: [{ id: pid, title: null, name, sku: pid, priceCents: null, available: true, image: null }],
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Public API
 
 const impl = {
@@ -679,6 +807,8 @@ const impl = {
   bigcommerce: { search: bigcommerceSearch, product: bigcommerceProduct },
   swyft: { search: swyftSearch, product: swyftProduct },
   mcmaster: { search: async () => [], product: mcmasterProduct },
+  amazon: { search: async () => [], product: amazonProduct },
+  onlinemetals: { search: async () => [], product: onlineMetalsProduct },
 };
 
 export async function search(query, supplierKeys, limit = 8) {
@@ -798,6 +928,8 @@ export async function lookupUrl(rawUrl) {
   } else if (s.platform === 'mcmaster') {
     handle = u.pathname.split('/').filter(Boolean)[0];
     if (!handle) throw new Error('That link does not include a McMaster part number.');
+  } else if (s.platform === 'amazon' || s.platform === 'onlinemetals') {
+    handle = rawUrl;
   } else {
     handle = `${u.origin}${u.pathname}`;
   }
@@ -812,8 +944,8 @@ export async function matchSku(sku, { description } = {}) {
   const pn = String(sku || '').trim();
   if (!pn) return null;
   const hinted = supplierForSku(pn);
-  if (hinted?.platform === 'mcmaster') {
-    const p = await mcmasterProduct(hinted, pn);
+  if (hinted && !SEARCHABLE(hinted)) {
+    const p = await impl[hinted.platform].product(hinted, pn);
     p.title = description || '';
     p.variants[0].name = description || '';
     return { product: p, variantId: p.variants[0].id };
@@ -843,6 +975,9 @@ export async function matchSku(sku, { description } = {}) {
   return null;
 }
 
+// An Amazon part's ASIN: from its link when there is one, otherwise the saved id or part number.
+const asinOf = (i) => amazonAsin(i.url) || [i.variantId, i.sku].find((v) => /^[A-Z0-9]{10}$/i.test(v || ''))?.toUpperCase() || null;
+
 // Build what's needed to fill a supplier cart with [{variantId, productId, sku, url, quantity}].
 export function buildCart(supplierKey, items) {
   const s = getSupplier(supplierKey);
@@ -851,7 +986,9 @@ export function buildCart(supplierKey, items) {
     shopify: (i) => i.variantId,
     bigcommerce: (i) => i.productId,
     swyft: (i) => i.url,
+    onlinemetals: (i) => onlineMetalsPart(i.url),
     mcmaster: (i) => i.sku,
+    amazon: asinOf,
   }[s.platform];
   const usable = items.filter((i) => has(i) && i.quantity > 0);
   const skipped = items.filter((i) => !usable.includes(i)).map((i) => ({ orderIds: i.orderIds, name: i.name }));
@@ -882,12 +1019,28 @@ export function buildCart(supplierKey, items) {
     };
   }
 
-  if (s.platform === 'swyft') {
+  if (s.platform === 'amazon') {
+    const totals = new Map();
+    for (const i of usable) totals.set(asinOf(i), (totals.get(asinOf(i)) || 0) + i.quantity);
+    const query = [...totals].map(([asin, q], n) => `ASIN.${n + 1}=${asin}&Quantity.${n + 1}=${q}`).join('&');
+    return {
+      mode: 'addlink',
+      supplier: s.key,
+      url: query ? `https://${s.domain}/gp/aws/cart/add.html?${query}` : null,
+      // Each product's page too, for anything Amazon won't add from the link.
+      steps: usable.map((i) => ({ orderIds: i.orderIds, name: i.name, quantity: i.quantity, url: `https://${s.domain}/dp/${asinOf(i)}` })),
+      cartUrl: `https://${s.domain}/gp/cart/view.html`,
+      skipped,
+    };
+  }
+
+  if (s.platform === 'swyft' || s.platform === 'onlinemetals') {
     return {
       mode: 'links',
       supplier: s.key,
       steps: usable.map((i) => ({ orderIds: i.orderIds, name: i.name, quantity: i.quantity, url: i.url })),
-      cartUrl: `https://${s.domain}/cart`,
+      // Online Metals' cart address isn't known for sure, so its window has no cart button.
+      cartUrl: s.platform === 'swyft' ? `https://${s.domain}/cart` : null,
       skipped,
     };
   }

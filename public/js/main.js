@@ -8,7 +8,7 @@ import { renderOrders } from './orders.js';
 import { renderInventory } from './inventory.js';
 import { renderBoard } from './board.js';
 import { renderMyTasks } from './tasks.js';
-import { renderCarts } from './carts.js';
+import { renderCarts, syncCarts } from './carts.js';
 import { renderBudget } from './budget.js';
 import { renderSettings } from './settings.js';
 import { renderSoftwareBoard, renderSoftwareMyTasks, renderBugs, renderFeatureRequests } from './software.js';
@@ -141,7 +141,14 @@ tabs.addEventListener('click', (e) => {
   state.view = view;
   prefs.set('view', view);
   render();
+  if (view === 'carts') syncCarts();
 });
+
+// The ticks on Carts are shared, so keep them current while the tab is showing (not behind a window or another tab).
+setInterval(() => {
+  if (state.user && state.view === 'carts' && !document.hidden && !document.querySelector('#modal-root .backdrop')
+    && !topbar.classList.contains('signed-out')) syncCarts();
+}, 10000);
 
 // The phone tab bar's More menu closes on a tap anywhere else, or Escape.
 document.addEventListener('click', (e) => { if (!e.target.closest('#tabs .tab-more, #tabs .tab-more-menu')) setTabMoreOpen(false); });

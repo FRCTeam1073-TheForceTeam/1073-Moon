@@ -5,6 +5,19 @@ import {
 } from './core.js';
 import { openItemModal } from './item-modal.js';
 
+// Counts can be part of a pack: 0.75, or typed as "3/4" or "2 1/2". Returns null when it isn't a number.
+export function parseQty(text) {
+  const t = String(text ?? '').trim();
+  const m = t.match(/^(?:(\d+(?:\.\d+)?)\s+)?(\d+)\s*\/\s*(\d+)$/);
+  let n;
+  if (m) n = (m[1] ? Number(m[1]) : 0) + (Number(m[3]) ? Number(m[2]) / Number(m[3]) : NaN);
+  else n = t === '' ? NaN : Number(t);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+}
+
+// Shows whole numbers as they are and partial ones without float noise: 2, 0.75, 2.5.
+export const fmtQty = (n) => String(Math.round((Number(n) || 0) * 100) / 100);
+
 export function renderInventory() {
   const ui = state.ui;
   const q = ui.invQuery.trim().toLowerCase();
@@ -33,7 +46,7 @@ export function renderInventory() {
 
   const stats = h('div', { class: 'stats' },
     stat('Unique items', state.inventory.length),
-    stat('Total pieces', state.inventory.reduce((n, i) => n + i.quantity, 0)),
+    stat('Total pieces', fmtQty(state.inventory.reduce((n, i) => n + i.quantity, 0))),
     stat('Below minimum', low.length, low.length ? 'attn' : ''),
     stat('Approx. value', money(totalValue)),
   );
@@ -56,13 +69,37 @@ export function renderInventory() {
 function inventoryRow(i) {
   const open = openOrdersFor(i);
   const low = isLowStock(i);
-  const bump = async (delta) => {
-    const quantity = Math.max(0, i.quantity + delta);
-    const ok = await attempt(() => api('PATCH', `/api/inventory/${i.id}`, { quantity }));
-    if (!ok) return;
-    i.quantity = quantity;
+  const save = async (quantity) => {
+    const saved = await attempt(() => api('PATCH', `/api/inventory/${i.id}`, { quantity }));
+    if (!saved) return;
+    i.quantity = saved.quantity;
     render();
   };
+  const bump = (delta) => save(Math.max(0, Math.round((i.quantity + delta) * 100) / 100));
+  // Click the count to type an exact amount, like 0.75 or 3/4 when part of a pack is left.
+  const count = h('button', { class: 'n qty-n' + (i.quantity <= 0 ? ' zero' : low ? ' lowq' : ''), title: 'Type an exact amount, like 0.75 or 3/4',
+    'aria-label': `On hand: ${fmtQty(i.quantity)}. Change`, onclick: () => {
+      const input = h('input', { class: 'qty-edit', inputmode: 'decimal', value: fmtQty(i.quantity), 'aria-label': `On hand for ${i.name}` });
+      let done = false;
+      const finish = (keep) => {
+        if (done) return;
+        done = true;
+        const n = parseQty(input.value);
+        if (!keep || n == null || n === i.quantity) {
+          if (keep && n == null) toast('Type a number, like 2, 0.75 or 3/4');
+          return render();
+        }
+        save(n);
+      };
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') finish(true);
+        else if (e.key === 'Escape') finish(false);
+      });
+      input.addEventListener('blur', () => finish(true));
+      count.replaceWith(input);
+      input.focus();
+      input.select();
+    } }, fmtQty(i.quantity));
   return h('tr', { class: low ? 'low' : '', 'data-anim': `inventory-${i.id}` },
     h('td', { class: 'thumb' }, i.image ? h('img', { src: i.image, alt: '', loading: 'lazy' }) : h('div', { class: 'thumb-ph' })),
     h('td', { class: 'st-main' },
@@ -73,7 +110,7 @@ function inventoryRow(i) {
     h('td', { class: 'hide-sm' }, i.location || '—'),
     h('td', { class: 'num st-qty' }, h('span', { class: 'qty-ctl' },
       h('button', { class: 'btn icon small', onclick: () => bump(-1), title: 'Use one', 'aria-label': 'Use one' }, '−'),
-      h('span', { class: 'n' + (i.quantity <= 0 ? ' zero' : low ? ' lowq' : '') }, i.quantity),
+      count,
       h('button', { class: 'btn icon small', onclick: () => bump(1), title: 'Add one', 'aria-label': 'Add one' }, '+'))),
     h('td', { class: 'num hide-sm' }, i.min_quantity || '—'),
     h('td', { class: 'st-open' }, open.length
@@ -88,11 +125,11 @@ export function openReorderModal() {
   if (!low.length) return;
   const rows = low.map((i) => {
     const check = h('input', { type: 'checkbox', checked: true, 'aria-label': `Reorder ${i.name}` });
-    const qty = h('input', { type: 'number', min: 1, value: Math.max(1, i.min_quantity - i.quantity), class: 'qty-input' });
+    const qty = h('input', { type: 'number', min: 1, value: Math.max(1, Math.ceil(i.min_quantity - i.quantity)), class: 'qty-input' });
     return { i, check, qty, el: h('tr', {},
       h('td', { class: 'check' }, check),
       h('td', {}, h('div', { class: 'part-name' }, i.name), h('div', { class: 'part-sub' }, `${supplierName(i.supplier)}${i.sku ? ' · ' + i.sku : ''}`)),
-      h('td', { class: 'num' }, `${i.quantity} / ${i.min_quantity}`),
+      h('td', { class: 'num' }, `${fmtQty(i.quantity)} / ${i.min_quantity}`),
       h('td', { class: 'num' }, qty),
       h('td', { class: 'num' }, money(i.unit_price_cents))) };
   });

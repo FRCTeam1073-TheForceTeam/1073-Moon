@@ -84,3 +84,43 @@ test('an old orders table gains the newer columns and keeps its rows', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Amazon parts typed in as a vendor move to the built-in supplier', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parts-amazon-'));
+  try {
+    openDbInChild(dir);
+    const db = new DatabaseSync(path.join(dir, 'parts.db'));
+    db.exec(`INSERT INTO orders (name, supplier) VALUES ('Caliper', 'Amazon'), ('Tape', 'amazon.com'), ('Gear', 'wcp');
+      INSERT INTO inventory (name, supplier) VALUES ('Glue', 'Amazon');
+      INSERT INTO vendors (name) VALUES ('Amazon'), ('Amazonia Metals');`);
+    db.close();
+    openDbInChild(dir);
+    const after = new DatabaseSync(path.join(dir, 'parts.db'));
+    assert.deepEqual(after.prepare('SELECT supplier FROM orders ORDER BY id').all().map((r) => r.supplier), ['amazon', 'amazon', 'wcp']);
+    assert.equal(after.prepare('SELECT supplier FROM inventory').get().supplier, 'amazon');
+    assert.deepEqual(after.prepare('SELECT name FROM vendors').all().map((r) => r.name), ['Amazonia Metals']);
+    after.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Online Metals parts typed in as a vendor move to the built-in supplier', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'parts-om-'));
+  try {
+    openDbInChild(dir);
+    const db = new DatabaseSync(path.join(dir, 'parts.db'));
+    db.exec(`INSERT INTO orders (name, supplier) VALUES ('Bar', 'Online Metals'), ('Sheet', 'onlinemetals.com'), ('Gear', 'wcp');
+      INSERT INTO inventory (name, supplier) VALUES ('Tube', ' online metals ');
+      INSERT INTO vendors (name) VALUES ('Online Metals'), ('Metals Depot');`);
+    db.close();
+    openDbInChild(dir);
+    const after = new DatabaseSync(path.join(dir, 'parts.db'));
+    assert.deepEqual(after.prepare('SELECT supplier FROM orders ORDER BY id').all().map((r) => r.supplier), ['onlinemetals', 'onlinemetals', 'wcp']);
+    assert.equal(after.prepare('SELECT supplier FROM inventory').get().supplier, 'onlinemetals');
+    assert.deepEqual(after.prepare('SELECT name FROM vendors').all().map((r) => r.name), ['Metals Depot']);
+    after.close();
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

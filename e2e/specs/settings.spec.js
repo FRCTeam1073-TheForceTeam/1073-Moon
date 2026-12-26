@@ -33,7 +33,7 @@ test('an admin adds a vendor to the list', async ({ adminPage }) => {
 
   await openTab(adminPage, 'Settings');
   const card = adminPage.locator('.card', { has: adminPage.getByRole('heading', { name: 'Other vendors', exact: true }) });
-  await card.getByPlaceholder('Vendor name (e.g. Misumi, Amazon, local metal shop)').fill(name);
+  await card.getByPlaceholder('Vendor name (e.g. Misumi, local metal shop)').fill(name);
   await card.getByRole('button', { name: 'Add', exact: true }).click();
 
   await expectInputValue(adminPage.getByRole('textbox', { name: 'Vendor name', exact: true }), name);

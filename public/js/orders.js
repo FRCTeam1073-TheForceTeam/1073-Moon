@@ -8,6 +8,7 @@ import {
 import { openItemModal } from './item-modal.js';
 import { generateCart } from './carts.js';
 import { openImportModal } from './import.js';
+import { openLinksModal } from './links.js';
 import { openReorderModal } from './inventory.js';
 
 function filteredOrders() {
@@ -92,6 +93,7 @@ export function renderOrders() {
     h('div', { class: 'toolbar-actions' },
       filterBox({ label: 'Search parts', value: ui.orderQuery, onInput: (v) => { ui.orderQuery = v; } }),
       menuButton('More', [
+        { label: 'Paste product links…', onClick: openLinksModal },
         { label: 'Import BOM…', onClick: openImportModal },
         { label: 'Export CSV', href: `/api/orders.csv?${projectQuery()}` },
       ], { ariaLabel: 'More order actions' }),
@@ -144,7 +146,7 @@ function approvalBanner(pending) {
 function orderGroup(g) {
   const sum = g.items.reduce((n, o) => n + (o.approval === 'rejected' ? 0 : lineTotal(o)), 0);
   const s = state.ui.orderGroup === 'supplier' ? supplierByKey(g.key) : null;
-  const readyIds = g.items.filter((o) => o.status === 'needed' && o.approval === 'approved').map((o) => o.id);
+  const readyIds = g.items.filter((o) => o.status === 'needed' && o.approval === 'approved' && !o.cart_skipped_by).map((o) => o.id);
   const mentor = isMentor();
 
   const head = g.label == null ? null : h('div', { class: 'group-head' },

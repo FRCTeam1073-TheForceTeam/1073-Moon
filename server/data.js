@@ -314,11 +314,12 @@ export function listSuppliersInUse() {
 // ---------------------------------------------------------------------------
 // Orders (part requests)
 
-// SET clause for an order's ordered/arrived timestamps as its status moves.
+// SET clause for an order's ordered/arrived timestamps as its status moves. Once a part is ordered, having been left
+// out of an earlier cart no longer matters, so that mark is cleared.
 export function statusTimestamps(status) {
   if (status === 'needed') return 'ordered_at = NULL, arrived_at = NULL';
-  if (status === 'ordered') return `ordered_at = COALESCE(ordered_at, ${NOW}), arrived_at = NULL`;
-  if (status === 'arrived') return `ordered_at = COALESCE(ordered_at, ${NOW}), arrived_at = COALESCE(arrived_at, ${NOW})`;
+  if (status === 'ordered') return `ordered_at = COALESCE(ordered_at, ${NOW}), arrived_at = NULL, cart_skipped_by = NULL`;
+  if (status === 'arrived') return `ordered_at = COALESCE(ordered_at, ${NOW}), arrived_at = COALESCE(arrived_at, ${NOW}), cart_skipped_by = NULL`;
   return '';
 }
 
@@ -376,7 +377,7 @@ export function updateInventory(id, fields, extraSql = '') {
 
 // Add qty to an item's count (and optionally update other fields).
 export function addToInventory(id, qty, fields = {}) {
-  return update('inventory', id, fields, `quantity = quantity + ${Number(qty)}, ${UPDATED_NOW}`);
+  return update('inventory', id, fields, `quantity = ROUND(quantity + ${Number(qty) || 0}, 2), ${UPDATED_NOW}`);
 }
 
 export function deleteInventory(id) {

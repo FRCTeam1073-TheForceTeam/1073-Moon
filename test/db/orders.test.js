@@ -103,3 +103,9 @@ test('deleteOrder removes the order', () => {
   t.data.deleteOrder(o.id);
   assert.equal(t.data.getOrder(o.id), undefined);
 });
+
+test('ordering a part clears that it was left out of an earlier cart', () => {
+  const o = makeOrder(t.data, { name: 'Left out' });
+  assert.equal(t.data.updateOrder(o.id, { cart_skipped_by: 'Sam' }).cart_skipped_by, 'Sam');
+  assert.equal(t.data.updateOrder(o.id, { status: 'ordered' }, t.data.statusTimestamps('ordered')).cart_skipped_by, null);
+});

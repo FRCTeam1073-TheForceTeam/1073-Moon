@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   SUPPLIERS, supplierForSku, supplierForUrl, publicSuppliers, variantName, decode, stripTags, toCents,
   absUrl, sameSku, titleTokens, sizeValue, bigcommerceOptionCombos, swyftExtract, buildCart, fetchText, clearCache,
-  search,
+  search, amazonAsin, amazonLinkName, lookupUrl, matchSku,
 } from '../../server/suppliers.js';
 
 describe('recognising a part number', () => {
@@ -306,5 +306,97 @@ describe("searching across suppliers", () => {
   it("ignores supplier keys it does not know", async () => {
     globalThis.fetch = async () => assert.fail("no request should be made");
     assert.deepEqual(await search("gear", ["nobody"]), { results: [], errors: [] });
+  });
+});
+
+describe('Amazon links', () => {
+  it('finds the product id in every form of product link', () => {
+    for (const url of [
+      'https://www.amazon.com/Digital-Caliper/dp/B0ABCD1234/ref=sr_1_3?keywords=caliper&th=1',
+      'https://www.amazon.com/dp/b0abcd1234',
+      'https://amazon.com/gp/product/B0ABCD1234?psc=1',
+      'https://m.amazon.com/gp/aw/d/B0ABCD1234',
+      'https://smile.amazon.com/dp/B0ABCD1234/',
+    ]) assert.equal(amazonAsin(url), 'B0ABCD1234', url);
+  });
+
+  it('finds nothing in a link that is not one Amazon.com product', () => {
+    for (const url of ['https://www.amazon.com/s?k=caliper', 'https://example.com/dp/B0ABCD1234', 'https://www.amazon.ca/dp/B0ABCD1234', 'nope', null]) {
+      assert.equal(amazonAsin(url), null, String(url));
+    }
+  });
+
+  it('reads the product name from the link when there is one', () => {
+    assert.equal(amazonLinkName('https://www.amazon.com/Digital-Caliper-6-Inch/dp/B0ABCD1234'), 'Digital Caliper 6 Inch');
+    assert.equal(amazonLinkName('https://www.amazon.com/dp/B0ABCD1234'), '');
+  });
+
+  it('recognises an Amazon id as a part number', () => {
+    assert.equal(supplierForSku('B0ABCD1234')?.key, 'amazon');
+  });
+});
+
+describe('looking up an Amazon link', () => {
+  let realFetch;
+  let calls;
+  const redirects = (map) => {
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), redirect: init.redirect });
+      const to = map[String(url)];
+      return { status: to ? 301 : 404, ok: false, headers: new Headers(to ? { location: to } : {}) };
+    };
+  };
+  beforeEach(() => { realFetch = globalThis.fetch; calls = []; redirects({}); });
+  afterEach(() => { globalThis.fetch = realFetch; });
+
+  it('fills in the id, name and a clean link without opening Amazon', async () => {
+    const p = await lookupUrl('https://www.amazon.com/Digital-Caliper/dp/B0ABCD1234/ref=xyz?tag=abc');
+    assert.equal(p.url, 'https://www.amazon.com/dp/B0ABCD1234');
+    assert.equal(p.title, 'Digital Caliper');
+    assert.equal(p.selectedVariantId, 'B0ABCD1234');
+    assert.equal(p.variants[0].priceCents, null);
+    assert.deepEqual(calls, []);
+  });
+
+  it('follows a shared short link to its product, and stops before the product page', async () => {
+    redirects({ 'https://a.co/d/abc123': 'https://www.amazon.com/dp/B0ABCD1234?ref=share' });
+    assert.equal((await lookupUrl('https://a.co/d/abc123')).productId, 'B0ABCD1234');
+    assert.deepEqual(calls, [{ url: 'https://a.co/d/abc123', redirect: 'manual' }]);
+  });
+
+  it('never follows a short link off Amazon', async () => {
+    redirects({ 'https://amzn.to/x': 'http://127.0.0.1:3000/dp/B0ABCD1234' });
+    await assert.rejects(lookupUrl('https://amzn.to/x'), /doesn't lead to one product/);
+    assert.equal(calls.length, 1);
+  });
+
+  it('explains a link that is not a product', async () => {
+    await assert.rejects(lookupUrl('https://www.amazon.com/s?k=caliper'), { status: 400, message: /doesn't lead to one product/ });
+  });
+
+  it('matches an Amazon id in a BOM, using the BOM\'s name', async () => {
+    const m = await matchSku('b0abcd1234', { description: 'Caliper' });
+    assert.equal(m.product.url, 'https://www.amazon.com/dp/B0ABCD1234');
+    assert.equal(m.variantId, 'B0ABCD1234');
+    assert.equal(m.product.variants[0].name, 'Caliper');
+  });
+});
+
+describe('Amazon cart', () => {
+  it('puts every product and quantity in one link, adding up repeats', () => {
+    const cart = buildCart('amazon', [
+      { orderIds: [1], name: 'Caliper', quantity: 2, variantId: 'B0ABCD1234' },
+      { orderIds: [2], name: 'Caliper again', quantity: 1, url: 'https://www.amazon.com/dp/B0ABCD1234' },
+      { orderIds: [3], name: 'Tape', quantity: 4, url: 'https://www.amazon.com/Tape/dp/B0ZZZZ9999?th=1' },
+      { orderIds: [4], name: 'No link', quantity: 1 },
+    ]);
+    assert.equal(cart.mode, 'addlink');
+    assert.equal(cart.url, 'https://www.amazon.com/gp/aws/cart/add.html?ASIN.1=B0ABCD1234&Quantity.1=3&ASIN.2=B0ZZZZ9999&Quantity.2=4');
+    assert.deepEqual(cart.steps.map((x) => x.url), ['https://www.amazon.com/dp/B0ABCD1234', 'https://www.amazon.com/dp/B0ABCD1234', 'https://www.amazon.com/dp/B0ZZZZ9999']);
+    assert.deepEqual(cart.skipped, [{ orderIds: [4], name: 'No link' }]);
+  });
+
+  it('has no link when nothing can be added', () => {
+    assert.equal(buildCart('amazon', []).url, null);
   });
 });

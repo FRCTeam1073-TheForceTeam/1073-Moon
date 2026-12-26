@@ -77,7 +77,7 @@ export function openItemModal(mode, existing = null, seed = null) {
   let product = null; // product currently loaded from a supplier
   let saveBtn = null;
   let searchToken = 0;
-  const searchable = state.suppliers.filter((s) => s.searchable || s.platform === 'mcmaster');
+  const searchable = state.suppliers.filter((s) => s.searchable || ['mcmaster', 'amazon', 'onlinemetals'].includes(s.platform));
   const chosenSuppliers = new Set(prefs.get('searchSuppliers', searchable.map((s) => s.key)).filter((k) => searchable.some((s) => s.key === k)));
   if (!chosenSuppliers.size) searchable.forEach((s) => chosenSuppliers.add(s.key));
 
@@ -86,7 +86,8 @@ export function openItemModal(mode, existing = null, seed = null) {
     name: h('input', { type: 'text', value: src.name || '', required: true }),
     sku: h('input', { type: 'text', spellcheck: false, value: src.sku || '' }),
     price: h('input', { type: 'number', min: 0, step: '0.01', value: fromCents(src.unit_price_cents) }),
-    quantity: h('input', { type: 'number', min: 0, value: existing ? existing.quantity : 1 }),
+    // Inventory can hold part of a pack (0.75), so its count takes decimals; part requests stay whole.
+    quantity: h('input', { type: 'number', min: 0, step: isOrder ? 1 : 'any', value: existing ? existing.quantity : 1 }),
     // The open project's mechanisms, plus the one already set if it belongs to another project (shared inventory).
     mechanism: h('select', {}, h('option', { value: '' }, 'Unassigned'),
       [...state.mechanisms, ...[mechById(f.mechanism_id)].filter((m) => m && !state.mechanisms.includes(m))]
@@ -108,7 +109,7 @@ export function openItemModal(mode, existing = null, seed = null) {
     h('optgroup', { label: 'Built-in suppliers' }, builtIns.map((s) => h('option', { value: s.key }, s.name))),
     vendors.length ? h('optgroup', { label: 'Other vendors' }, vendors.map((s) => h('option', { value: s.key }, s.name))) : null,
     h('option', { value: '__other' }, '+ Other vendor…'));
-  const otherName = h('input', { type: 'text', placeholder: 'e.g. Misumi, Amazon, local metal shop' });
+  const otherName = h('input', { type: 'text', placeholder: 'e.g. Misumi, local metal shop' });
   const otherSite = h('input', { type: 'url', placeholder: 'https://… (optional)' });
   const otherBox = h('div', { class: 'full other-vendor', hidden: true },
     h('div', { class: 'form' }, field('New vendor name', otherName), field('Vendor website', otherSite)),
@@ -189,8 +190,8 @@ export function openItemModal(mode, existing = null, seed = null) {
     setSupplier(product.supplier);
     updatePreview();
     if (product.needsName) {
-      inputs.name.focus();
-      toast(`${supplierName(product.supplier)} pages can't be read automatically. Type the part name and price.`);
+      (v.name ? inputs.price : inputs.name).focus();
+      toast(`${supplierName(product.supplier)} pages can't be read automatically. ${v.name ? 'Check the name and type the price.' : 'Type the part name and price.'}`);
     }
   }
 
@@ -355,7 +356,7 @@ export function openItemModal(mode, existing = null, seed = null) {
     const only = chosenSuppliers.size === 1 ? supplierName([...chosenSuppliers][0]) : null;
     if (!favs.length) {
       return results.replaceChildren(h('div', { class: 'msg' },
-        `${only ? `Nothing has been ordered from ${only} yet.` : 'No order history for these suppliers yet.'} Search above, or paste a product link (McMaster links work too).`));
+        `${only ? `Nothing has been ordered from ${only} yet.` : 'No order history for these suppliers yet.'} Search above, or paste a product link (McMaster, Amazon and Online Metals links work too).`));
     }
     fill(results,
       h('div', { class: 'results-head' }, only ? `Most used from ${only}` : 'Most used by the team'),
@@ -440,6 +441,20 @@ export function openItemModal(mode, existing = null, seed = null) {
     return out;
   }
 
+  function onlineMetalsRows(text) {
+    return [h('a', { class: 'result mc-search', href: `https://www.onlinemetals.com/en/search-results?q=${encodeURIComponent(text)}`, target: '_blank', rel: 'noopener' },
+      h('div', { class: 'thumb-ph' }),
+      h('div', {}, h('div', { class: 't' }, `Search Online Metals for "${text}" ↗`),
+        h('div', { class: 's' }, h('span', {}, 'Online Metals can\'t be searched from here. Find the part there, copy its link, and paste it in the search box above.'))))];
+  }
+
+  function amazonRows(text) {
+    return [h('a', { class: 'result mc-search', href: `https://www.amazon.com/s?k=${encodeURIComponent(text)}`, target: '_blank', rel: 'noopener' },
+      h('div', { class: 'thumb-ph' }),
+      h('div', {}, h('div', { class: 't' }, `Search Amazon for "${text}" ↗`),
+        h('div', { class: 's' }, h('span', {}, 'Amazon can\'t be searched from here. Find the part there, copy its link, and paste it in the search box above.'))))];
+  }
+
   async function runSearch() {
     const text = q.value.trim();
     if (!text) return;
@@ -477,7 +492,8 @@ export function openItemModal(mode, existing = null, seed = null) {
         return row;
       });
       const errs = data.errors.map((e) => h('div', { class: 'msg' }, `${supplierName(e.supplier)}: ${e.message}`));
-      const mc = chosenSuppliers.has('mcmaster') ? mcmasterRows(text) : [];
+      const mc = [...(chosenSuppliers.has('mcmaster') ? mcmasterRows(text) : []), ...(chosenSuppliers.has('amazon') ? amazonRows(text) : []),
+        ...(chosenSuppliers.has('onlinemetals') ? onlineMetalsRows(text) : [])];
       fill(results, mc, rows.length || mc.length ? rows : h('div', { class: 'msg' }, 'No matches.'), errs);
     } catch (err) {
       results.replaceChildren(h('div', { class: 'msg' }, err.message));

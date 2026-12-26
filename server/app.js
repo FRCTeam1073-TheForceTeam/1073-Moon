@@ -8,7 +8,7 @@ import dns from 'node:dns/promises';
 import { mkdirSync, writeFileSync, unlinkSync } from 'node:fs';
 import {
   HttpError, pick, buildOrderData, buildOrderPatch, computeCardSort, ordersToCsv, parsePartFileName,
-  sniffImage, isPrivateAddress, isBuiltInSupplier, STATUSES, INVENTORY_FIELDS, CUSTOM_FIELDS, VENDOR_COLORS,
+  sniffImage, isPrivateAddress, isBuiltInSupplier, parseCartSkip, canSkipFromCart, inventoryQuantity, STATUSES, INVENTORY_FIELDS, CUSTOM_FIELDS, VENDOR_COLORS,
   FILE_TYPES, MAX_FILE_MB, IMAGE_TYPES, buildTaskData, buildTaskPatch, canDeleteTask,
   pickProject, buildProjectData, buildProjectPatch, projectChangeBlocked, matchMechanism,
   SOFTWARE_STAGES, WORK_TYPES, SOFTWARE_PRIORITIES, PR_STATES, REQUEST_STATUSES, softwareStagesFrom, buildSettingsPatch,
@@ -398,6 +398,17 @@ export function createApp({
     res.json({ ok: true, skipped });
   }));
 
+  // Tick or untick parts for the next cart. Shared by the whole team, and open to everyone: the person who knows a
+  // part isn't needed yet often isn't the mentor who places the order.
+  app.post('/api/orders/cart-skip', wrap((req, res) => {
+    const { ids, skipped } = parseCartSkip(req.body);
+    const rows = store.ordersByIds(ids).filter((o) => canSkipFromCart(o, req.project.id));
+    store.transaction(() => {
+      for (const o of rows) store.updateOrder(o.id, { cart_skipped_by: skipped ? req.user.display_name || req.user.username : null });
+    });
+    res.json({ ok: true, updated: rows.map((o) => o.id) });
+  }));
+
   app.post('/api/orders/bulk-tracking', mentor, wrap((req, res) => {
     const { ids = [], order_number, tracking_number, carrier } = req.body || {};
     const data = pick({ order_number, tracking_number, carrier }, ['order_number', 'tracking_number', 'carrier']);
@@ -453,17 +464,18 @@ export function createApp({
   app.post('/api/inventory', wrap((req, res) => {
     const data = pick(req.body, INVENTORY_FIELDS);
     if (!data.name) return res.status(400).json({ error: 'Name required' });
+    if ('quantity' in data) data.quantity = inventoryQuantity(data.quantity);
     // Adding something we already track just bumps the count.
     const existing = store.findInventoryMatch(data);
     if (existing && req.body.merge !== false) {
-      return res.json(store.addToInventory(existing.id, Number(data.quantity) || 0));
+      return res.json(store.addToInventory(existing.id, data.quantity || 0));
     }
     res.json(store.insertInventory(data));
   }));
 
   app.patch('/api/inventory/:id', wrap((req, res) => {
     const data = pick(req.body, INVENTORY_FIELDS);
-    if ('quantity' in data) data.quantity = Math.max(0, Number(data.quantity) || 0);
+    if ('quantity' in data) data.quantity = inventoryQuantity(data.quantity);
     if ('min_quantity' in data) data.min_quantity = Math.max(0, Number(data.min_quantity) || 0);
     res.json(store.updateInventory(Number(req.params.id), data, store.UPDATED_NOW));
   }));
@@ -870,11 +882,16 @@ export function createApp({
       ? store.ordersByIds(orderIds.map(Number))
       : store.ordersNeededFor(supplier, req.project.id))
       .filter((r) => r.supplier === supplier && r.approval === 'approved');
-    const items = rows.map((r) => ({
+    // Someone may have unticked a part since this page loaded, so the saved ticks decide, not the page.
+    const leftOut = rows.filter((r) => r.cart_skipped_by).map((r) => ({ id: r.id, name: r.name, by: r.cart_skipped_by }));
+    if (leftOut.length && leftOut.length === rows.length) {
+      return res.status(409).json({ error: 'Every part picked for this cart has been left out. Tick the ones to order.' });
+    }
+    const items = rows.filter((r) => !r.cart_skipped_by).map((r) => ({
       orderIds: [r.id], name: r.name, quantity: r.quantity, variantId: r.variant_id, productId: r.product_id, sku: r.sku, url: r.url,
     }));
     const cart = suppliers.buildCart(supplier, items);
-    res.json({ ...cart, orderIds: items.map((i) => i.orderIds[0]) });
+    res.json({ ...cart, orderIds: items.map((i) => i.orderIds[0]), leftOut });
   }));
 
   // -------------------------------------------------------------------------

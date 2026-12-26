@@ -72,6 +72,24 @@ export function buildOrderData(user, body, settings) {
   return data;
 }
 
+// Leaving parts out of the next cart (or putting them back). Returns { ids, skipped } from the request body.
+// Inventory counts can be part of a pack (0.75 of a 4-pack), so they keep up to two decimals. Never below zero.
+export function inventoryQuantity(v) {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+}
+
+export function parseCartSkip(body) {
+  const ids = Array.isArray(body?.ids) ? [...new Set(body.ids.map(Number))].filter((n) => Number.isInteger(n) && n > 0).slice(0, 500) : [];
+  if (!ids.length) throw new HttpError(400, 'Pick at least one part.');
+  if (typeof body.skipped !== 'boolean') throw new HttpError(400, 'Say whether to leave the parts out or put them back.');
+  return { ids, skipped: body.skipped };
+}
+
+// Only parts waiting to go in one of this project's carts can be left out of it.
+export const canSkipFromCart = (order, projectId) =>
+  order.project_id === projectId && order.status === 'needed' && order.approval === 'approved';
+
 // Validate a student's edit to an order. Returns the data to write, plus a flag saying the
 // order must be re-approved (a sensitive field changed, or it was rejected and is being resubmitted).
 export function buildOrderPatch(user, order, body, isMentor, settings) {

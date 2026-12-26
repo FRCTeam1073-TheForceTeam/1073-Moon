@@ -23,6 +23,11 @@ Team website for robot parts: what to order, what to make, what's on the shelf, 
   | REV, B&B Manufacturing | yes (B&B: by part number) | click "Add" once per part, all in the same tab |
   | Swyft | yes | opens each product page; add it there |
   | McMaster-Carr | paste a link | copy a list, then use "Paste part numbers and quantities" on McMaster's order page |
+  | Amazon | paste a link (amazon.com, or a shared a.co link) and type the price | one link adds everything to your Amazon cart, after you confirm on Amazon |
+  | Online Metals | paste a product link and type the price; the name and Part # come from the link | opens each product page; pick the length and add it there |
+
+  Untick parts on **Carts** to leave them for a later order. Anyone can do this, the ticks are the same for the whole team, and each unticked part shows who left it out.
+- **Paste product links**: on **Carts**, or **Orders → More**. Paste a list of links (Amazon or any supplier above), one per line with an optional quantity like `x3`, check the names and prices, and add them all at once.
 
 ## Connecting Onshape
 
