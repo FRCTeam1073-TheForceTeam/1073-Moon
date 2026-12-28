@@ -68,12 +68,12 @@ const cache = new Map();
 const CACHE_MS = 10 * 60 * 1000;
 const UA = 'Mozilla/5.0 (compatible; FRC1073-PartsTracker/0.2)';
 
-export async function fetchText(url, { retries = 2, cacheMs = CACHE_MS } = {}) {
+export async function fetchText(url, { retries = 2, cacheMs = CACHE_MS, timeoutMs } = {}) {
   const hit = cache.get(url);
   if (hit && Date.now() - hit.at < cacheMs) return hit.body;
 
   for (let attempt = 0; ; attempt++) {
-    const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: '*/*' }, redirect: 'follow' });
+    const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: '*/*' }, redirect: 'follow', ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}) });
     if (res.status === 429 && attempt < retries) {
       const wait = Number(res.headers.get('retry-after')) * 1000 || 1500 * (attempt + 1);
       await new Promise((r) => setTimeout(r, Math.min(wait, 5000)));
@@ -245,24 +245,58 @@ export function indexItem(s, p) {
 // is cut off there; VBeltGuys opts out entirely (catalogIndex: false).
 const INDEX_MS = 60 * 60 * 1000;
 const INDEX_PAGES = 16;
-const INDEX_WAIT_MS = 10 * 1000;
+// How long a search waits for a catalog that hasn't loaded yet before using the store's own search instead.
+// From a hosted server the downloads can be slow, and every search used to wait the full time.
+const INDEX_WAIT_MS = 2 * 1000;
 const indexes = new Map();
 
-export function catalogIndex(s) {
+// Once a catalog has loaded, an hour-old copy is still searched while the new one downloads in the background, so a
+// search never waits for a reload (a server that runs for days would otherwise wait on almost every search).
+export function catalogIndex(s, now = Date.now) {
   const hit = indexes.get(s.key);
-  if (hit && Date.now() - hit.at < INDEX_MS) return hit.promise;
-  const promise = (async () => {
-    const items = [];
-    for (let page = 1; page <= INDEX_PAGES; page++) {
-      const data = JSON.parse(await fetchText(`https://${s.domain}/products.json?limit=250&page=${page}`, { cacheMs: 0 }));
-      items.push(...(data.products || []).map((p) => indexItem(s, p)));
-      if ((data.products || []).length < 250) break;
+  if (hit && now() - hit.at < INDEX_MS) return hit.promise;
+  if (hit?.items) {
+    if (!hit.refreshing) {
+      hit.refreshing = true;
+      loadCatalog(s).then(
+        (items) => indexes.set(s.key, { at: now(), promise: Promise.resolve(items), items }),
+        (err) => {
+          console.warn(`[catalog] ${s.name} reload failed, keeping the old copy: ${err.message}`);
+          hit.refreshing = false;
+          hit.at = now() - INDEX_MS + RETRY_MS; // try again later
+        },
+      );
     }
-    return items;
-  })();
-  indexes.set(s.key, { at: Date.now(), promise });
-  promise.catch(() => indexes.delete(s.key)); // try again next time
+    return hit.promise;
+  }
+  // A first load that is still running after an hour is stuck, so it falls through and starts over.
+  const promise = loadCatalog(s);
+  const entry = { at: now(), promise };
+  indexes.set(s.key, entry);
+  const started = now();
+  promise.then(
+    (items) => { entry.items = items; console.log(`[catalog] ${s.name}: ${items.length} products in ${((now() - started) / 1000).toFixed(1)}s`); },
+    (err) => {
+      console.warn(`[catalog] ${s.name} failed after ${((now() - started) / 1000).toFixed(1)}s: ${err.message}`);
+      if (indexes.get(s.key) === entry) indexes.delete(s.key); // try again next time (unless a newer load replaced it)
+    },
+  );
   return promise;
+}
+
+const RETRY_MS = 5 * 60 * 1000;
+// A catalog page that takes longer than this has stalled; the load fails and is tried again on a later search,
+// instead of every search waiting INDEX_WAIT_MS on a download that will never finish.
+const CATALOG_PAGE_MS = 30 * 1000;
+
+async function loadCatalog(s) {
+  const items = [];
+  for (let page = 1; page <= INDEX_PAGES; page++) {
+    const data = JSON.parse(await fetchText(`https://${s.domain}/products.json?limit=250&page=${page}`, { cacheMs: 0, timeoutMs: CATALOG_PAGE_MS }));
+    items.push(...(data.products || []).map((p) => indexItem(s, p)));
+    if ((data.products || []).length < 250) break;
+  }
+  return items;
 }
 
 const usesIndex = (s) => s.platform === 'shopify' && s.catalogIndex !== false;
@@ -811,11 +845,23 @@ const impl = {
   onlinemetals: { search: async () => [], product: onlineMetalsProduct },
 };
 
+// Writes a line to the server log when one store takes over 3s to answer a search, so slow stores show up there.
+const SLOW_MS = 3000;
+async function timed(s, fn) {
+  const start = performance.now();
+  try {
+    return await fn();
+  } finally {
+    const ms = performance.now() - start;
+    if (ms > SLOW_MS) console.warn(`[search] ${s.name} took ${(ms / 1000).toFixed(1)}s`);
+  }
+}
+
 export async function search(query, supplierKeys, limit = 8) {
   const targets = (supplierKeys?.length ? supplierKeys : SUPPLIERS.map((s) => s.key))
     .map(getSupplier)
     .filter((s) => s && SEARCHABLE(s));
-  const settled = await Promise.allSettled(targets.map((s) => impl[s.platform].search(s, query, limit)));
+  const settled = await Promise.allSettled(targets.map((s) => timed(s, () => impl[s.platform].search(s, query, limit))));
   const lists = [];
   const errors = [];
   settled.forEach((r, i) => {
