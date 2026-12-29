@@ -1,4 +1,4 @@
-# 1073 Parts
+# 1073 Moon
 
 Team website for building the robot. The **Mechanical** side tracks what to order, what to make, what's on the shelf and the budget. The **Software** side tracks the robot code: a task board linked to the team's repository, bugs and feature requests. Switch sides from the menu next to the logo.
 
