@@ -254,7 +254,8 @@ const indexes = new Map();
 // search never waits for a reload (a server that runs for days would otherwise wait on almost every search).
 export function catalogIndex(s, now = Date.now) {
   const hit = indexes.get(s.key);
-  if (hit && now() - hit.at < INDEX_MS) return hit.promise;
+  if (hit?.failed && now() - hit.at < RETRY_MS) return hit.promise; // failed a moment ago: don't hammer the store
+  if (hit && !hit.failed && now() - hit.at < INDEX_MS) return hit.promise;
   if (hit?.items) {
     if (!hit.refreshing) {
       hit.refreshing = true;
@@ -278,7 +279,8 @@ export function catalogIndex(s, now = Date.now) {
     (items) => { entry.items = items; console.log(`[catalog] ${s.name}: ${items.length} products in ${((now() - started) / 1000).toFixed(1)}s`); },
     (err) => {
       console.warn(`[catalog] ${s.name} failed after ${((now() - started) / 1000).toFixed(1)}s: ${err.message}`);
-      if (indexes.get(s.key) === entry) indexes.delete(s.key); // try again next time (unless a newer load replaced it)
+      // Remember the failure for RETRY_MS so searches skip this catalog instead of waiting on a new download each time.
+      if (indexes.get(s.key) === entry) indexes.set(s.key, { at: now(), failed: true, promise });
     },
   );
   return promise;
@@ -307,10 +309,16 @@ export function warmIndexes() {
 }
 
 // Wait for a catalog index, but not forever: a slow store falls back to its own search box.
-function indexWithin(s, ms = INDEX_WAIT_MS) {
+// Searches only wait during the first INDEX_WAIT_MS of a download; after that (or after a failure) they go
+// straight to the store's own search until the catalog is ready.
+function indexWithin(s, ms = INDEX_WAIT_MS, now = Date.now) {
+  const promise = catalogIndex(s, now);
+  const entry = indexes.get(s.key);
+  if (entry?.items) return promise;
+  ms = Math.max(0, ms - (now() - (entry?.at ?? now())));
   let timer;
   const timeout = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`${s.domain} catalog is slow`)), ms); });
-  return Promise.race([catalogIndex(s), timeout]).finally(() => clearTimeout(timer));
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 async function shopifySuggest(s, query, limit) {

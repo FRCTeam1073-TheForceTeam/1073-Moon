@@ -65,6 +65,18 @@ describe('refreshing a store catalog', () => {
     assert.equal(calls, 1);
   });
 
+  it('after a failed download, skips the catalog for a few minutes instead of downloading again on every search', async () => {
+    let calls = 0;
+    respond = () => { calls++; return new Response('blocked', { status: 403 }); };
+    await assert.rejects(catalogIndex(s, now));
+    await new Promise((r) => setTimeout(r, 0));
+    await assert.rejects(catalogIndex(s, now));
+    assert.equal(calls, 1, 'no second download right away');
+    clock += 5 * 60 * 1000 + 1;
+    respond = ok([product(5, 'Back')]);
+    assert.deepEqual(titles(await catalogIndex(s, now)), ['Back']);
+  });
+
   it('still waits on the very first load, since there is no old copy yet', async () => {
     respond = ok([product(3, 'First')]);
     assert.deepEqual(titles(await catalogIndex(s, now)), ['First']);
@@ -87,5 +99,9 @@ describe('searching while a catalog is slow to load', () => {
     assert.deepEqual(results.map((r) => r.title), ['Hex Bearing']);
     assert.deepEqual(errors, []);
     assert.ok(secs < 3.5, `took ${secs.toFixed(1)}s`);
+    // The download is still stuck: the next search doesn't wait for it again.
+    const again = performance.now();
+    assert.equal((await search('hex bearing', ['wcp'])).results.length, 1);
+    assert.ok(performance.now() - again < 500, 'second search waited');
   });
 });
